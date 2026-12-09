@@ -1,4 +1,9 @@
-# Necroware's GamePort Adapter
+# GamePort Adapter SWFF
+
+Fork of [Necroware's GamePort Adapter](https://github.com/necroware/gameport-adapter),
+licensed under GPL-3.0. The goal of this fork is to add force feedback support
+for the Microsoft Sidewinder Force Feedback joystick (SWFF).
+Original copyright: Necroware; fork modifications: kschrewe83-cloud.
 
 ![GamePort Adapter](./photo.jpg)
 
