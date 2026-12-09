@@ -2,6 +2,7 @@
 // Flash it instead of gameport-adapter.ino. Open the Serial Monitor (any baud,
 // newline line ending) and use these commands:
 //   t <hex bytes>   transmit bytes on GamePort pin 12 (Arduino D5), e.g. "t 90 40 7f"
+//   pw <us>         set trigger pulse width for "init" (default 20)
 //   init            send the FFB Pro start-up sequence (trigger pulses on GamePort 3 + MIDI data)
 //   ac 1 | ac 0     autocenter on / off (run "init" first)
 //   start|stop|free <id>   effect operation for an effect id
@@ -88,10 +89,12 @@ static void sendBytes(const uint8_t *data, uint8_t len) {
   }
 }
 
+static uint16_t pulseWidthUs = 20;
+
 static void pulses(uint8_t count) {
   while (count--) {
     digitalWrite(PIN_TRIGGER, HIGH);
-    delayMicroseconds(20);
+    delayMicroseconds(pulseWidthUs);
     digitalWrite(PIN_TRIGGER, LOW);
     delayMicroseconds(100);
   }
@@ -178,6 +181,10 @@ void loop() {
     transmit(line.substring(2));
   } else if (line == "r") {
     listen();
+  } else if (line.startsWith("pw ")) {
+    pulseWidthUs = constrain(line.substring(3).toInt(), 1, 16000);
+    Serial.print(F("Pulse width us: "));
+    Serial.println(pulseWidthUs);
   } else if (line == "init") {
     initFfb();
   } else if (line == "ac 1" || line == "ac 0") {
