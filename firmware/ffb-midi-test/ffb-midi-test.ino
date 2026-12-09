@@ -2,11 +2,15 @@
 // Flash it instead of gameport-adapter.ino. Open the Serial Monitor (any baud,
 // newline line ending) and use these commands:
 //   t <hex bytes>   transmit bytes on GamePort pin 12 (Arduino D5), e.g. "t 90 40 7f"
+//   init            send the FFB Pro start-up sequence (trigger pulses on GamePort 3 + MIDI data)
+//   ac 1 | ac 0     autocenter on / off (run "init" first)
+//   start|stop|free <id>   effect operation for an effect id
 //   r               listen on GamePort pin 15 (Arduino D9) for ~2 s and dump received bytes
 // The ATmega32U4 has no hardware UART on D5/D9, so both directions are bit-banged.
 
 static const uint8_t PIN_TX = 5; // GamePort 12 (MIDI out of the PC = input of the joystick)
 static const uint8_t PIN_RX = 9; // GamePort 15 (MIDI in of the PC = output of the joystick)
+static const uint8_t PIN_TRIGGER = A0; // GamePort 3 (X1 trigger), used for the init pulses
 static const uint16_t BIT_US = 32; // 1 / 31250 baud
 
 static void sendByte(uint8_t b) {
@@ -78,14 +82,90 @@ static void transmit(const String &args) {
   Serial.println(F(" byte(s)"));
 }
 
+static void sendBytes(const uint8_t *data, uint8_t len) {
+  while (len--) {
+    sendByte(*data++);
+  }
+}
+
+static void pulses(uint8_t count) {
+  while (count--) {
+    digitalWrite(PIN_TRIGGER, HIGH);
+    delayMicroseconds(20);
+    digitalWrite(PIN_TRIGGER, LOW);
+    delayMicroseconds(100);
+  }
+}
+
+// Start-up sequence of the Sidewinder Force Feedback Pro as documented by the
+// adapt-ffb-joy project (https://github.com/irtnog/adapt-ffb-joy, MIT-style license,
+// (C) 2012 Tero Loimuneva, (C) 2013 Saku Kekkonen). Pulse timings are taken from there;
+// the pulse width of 20 us is our assumption and may need tuning.
+static void initFfb() {
+  static const uint8_t progChange[] = {0xc5, 0x01};
+  static const uint8_t reset[] = {0xf0, 0x00, 0x01, 0x0a, 0x01, 0x10, 0x05, 0x6b, 0xf7};
+  static const uint8_t mem1[] = {0xb5, 0x40, 0x7f, 0xa5, 0x72, 0x57, 0xb5, 0x44, 0x7f, 0xa5, 0x3c, 0x43,
+                                 0xb5, 0x48, 0x7f, 0xa5, 0x7e, 0x00, 0xb5, 0x4c, 0x7f, 0xa5, 0x04, 0x00,
+                                 0xb5, 0x50, 0x7f, 0xa5, 0x02, 0x00, 0xb5, 0x54, 0x7f, 0xa5, 0x02, 0x00,
+                                 0xb5, 0x58, 0x7f, 0xa5, 0x00, 0x7e, 0xb5, 0x5c, 0x7f, 0xa5, 0x3c, 0x00,
+                                 0xb5, 0x60, 0x7f};
+  static const uint8_t mem2[] = {0xa5, 0x14, 0x65, 0xb5, 0x64, 0x7f, 0xa5, 0x7e, 0x6b, 0xb5, 0x68, 0x7f,
+                                 0xa5, 0x36, 0x00, 0xb5, 0x6c, 0x7f, 0xa5, 0x28, 0x00, 0xb5, 0x70, 0x7f,
+                                 0xa5, 0x66, 0x4c, 0xb5, 0x74, 0x7f, 0xa5, 0x7e, 0x01};
+
+  digitalWrite(PIN_TRIGGER, LOW);
+  delay(100);
+  pulses(1);
+  delay(7);
+  pulses(4);
+  delay(35);
+  pulses(3);
+  delay(14);
+  pulses(2);
+  delay(78);
+  pulses(2);
+  delay(4);
+  pulses(3);
+  delay(59);
+  pulses(2);
+
+  sendBytes(progChange, sizeof(progChange));
+  delay(20);
+  sendBytes(reset, sizeof(reset));
+  delay(57);
+  sendBytes(mem1, sizeof(mem1));
+  sendBytes(mem2, sizeof(mem2));
+  Serial.println(F("FFB init sequence sent"));
+}
+
+static void autoCenter(bool enable) {
+  static const uint8_t on[] = {0xc5, 0x01};
+  static const uint8_t off[] = {0xb5, 0x7c, 0x7f, 0xa5, 0x7f, 0x00, 0xc5, 0x06};
+  sendBytes(on, sizeof(on));
+  if (!enable) {
+    delay(70);
+    sendBytes(off, sizeof(off));
+  }
+  Serial.println(enable ? F("Autocenter on") : F("Autocenter off"));
+}
+
+// Effect operations: 0x20 = start, 0x30 = stop, 0x10 = free.
+static void effectOperation(uint8_t operation, uint8_t id) {
+  const uint8_t cmd[] = {0xb5, operation, id};
+  sendBytes(cmd, sizeof(cmd));
+  Serial.println(F("Effect operation sent"));
+}
+
 void setup() {
+  pinMode(PIN_TRIGGER, OUTPUT);
+  digitalWrite(PIN_TRIGGER, LOW);
   pinMode(PIN_TX, OUTPUT);
   digitalWrite(PIN_TX, HIGH); // idle high
   pinMode(PIN_RX, INPUT_PULLUP);
   Serial.begin(115200);
   while (!Serial) {
   }
-  Serial.println(F("ffb-midi-test ready. Commands: t <hex bytes>, r"));
+  Serial.println(F("ffb-midi-test ready. Commands: init, ac 0|1, start|stop|free <id>, t <hex bytes>, r"));
 }
 
 void loop() {
@@ -98,6 +178,16 @@ void loop() {
     transmit(line.substring(2));
   } else if (line == "r") {
     listen();
+  } else if (line == "init") {
+    initFfb();
+  } else if (line == "ac 1" || line == "ac 0") {
+    autoCenter(line[3] == '1');
+  } else if (line.startsWith("start ")) {
+    effectOperation(0x20, (uint8_t)line.substring(6).toInt());
+  } else if (line.startsWith("stop ")) {
+    effectOperation(0x30, (uint8_t)line.substring(5).toInt());
+  } else if (line.startsWith("free ")) {
+    effectOperation(0x10, (uint8_t)line.substring(5).toInt());
   } else if (line.length()) {
     Serial.println(F("Unknown command"));
   }
