@@ -15,15 +15,25 @@ static const uint8_t PIN_RX = 9; // GamePort 15 (MIDI in of the PC = output of t
 static const uint8_t PIN_TRIGGER = A0; // GamePort 3 (X1 trigger), used for the init pulses
 static const uint16_t BIT_US = 32; // 1 / 31250 baud
 
+// D5 = PC6 on the ATmega32U4. Direct port access keeps the bit time close to 32 us;
+// digitalWrite() alone adds ~4 us per bit and would give only ~27 kBaud.
+static inline void txLevel(bool high) {
+  if (high) {
+    PORTC |= _BV(6);
+  } else {
+    PORTC &= ~_BV(6);
+  }
+}
+
 static void sendByte(uint8_t b) {
   noInterrupts();
-  digitalWrite(PIN_TX, LOW); // start bit
-  delayMicroseconds(BIT_US);
+  txLevel(false); // start bit
+  delayMicroseconds(BIT_US - 1);
   for (uint8_t i = 0; i < 8; i++) {
-    digitalWrite(PIN_TX, (b >> i) & 1);
-    delayMicroseconds(BIT_US);
+    txLevel((b >> i) & 1);
+    delayMicroseconds(BIT_US - 1);
   }
-  digitalWrite(PIN_TX, HIGH); // stop bit
+  txLevel(true); // stop bit
   delayMicroseconds(BIT_US);
   interrupts();
 }
