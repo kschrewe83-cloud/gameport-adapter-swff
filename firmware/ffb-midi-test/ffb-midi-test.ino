@@ -2,6 +2,7 @@
 // Flash it instead of gameport-adapter.ino. Open the Serial Monitor (any baud,
 // newline line ending) and use these commands:
 //   t <hex bytes>   transmit bytes on GamePort pin 12 (Arduino D5), e.g. "t 90 40 7f"
+//   od 0|1          pulse polarity for "init": 0 = high pulse from low (default), 1 = low pulse from high-Z
 //   pw <us>         set trigger pulse width for "init" (default 20)
 //   init            send the FFB Pro start-up sequence (trigger pulses on GamePort 3 + MIDI data)
 //   ac 1 | ac 0     autocenter on / off (run "init" first)
@@ -90,12 +91,22 @@ static void sendBytes(const uint8_t *data, uint8_t len) {
 }
 
 static uint16_t pulseWidthUs = 20;
+// false: idle low, pulse high (like the normal Sidewinder read trigger)
+// true: idle high-Z, pulse driven low (open-drain style, as the DDR toggling in adapt-ffb-joy suggests)
+static bool openDrainPulse = false;
 
 static void pulses(uint8_t count) {
   while (count--) {
-    digitalWrite(PIN_TRIGGER, HIGH);
-    delayMicroseconds(pulseWidthUs);
-    digitalWrite(PIN_TRIGGER, LOW);
+    if (openDrainPulse) {
+      pinMode(PIN_TRIGGER, OUTPUT);
+      digitalWrite(PIN_TRIGGER, LOW);
+      delayMicroseconds(pulseWidthUs);
+      pinMode(PIN_TRIGGER, INPUT);
+    } else {
+      digitalWrite(PIN_TRIGGER, HIGH);
+      delayMicroseconds(pulseWidthUs);
+      digitalWrite(PIN_TRIGGER, LOW);
+    }
     delayMicroseconds(100);
   }
 }
@@ -139,6 +150,8 @@ static void initFfb() {
   sendBytes(mem1, sizeof(mem1));
   sendBytes(mem2, sizeof(mem2));
   Serial.println(F("FFB init sequence sent"));
+  pinMode(PIN_TRIGGER, OUTPUT);
+  digitalWrite(PIN_TRIGGER, LOW);
 }
 
 static void autoCenter(bool enable) {
@@ -181,6 +194,9 @@ void loop() {
     transmit(line.substring(2));
   } else if (line == "r") {
     listen();
+  } else if (line == "od 0" || line == "od 1") {
+    openDrainPulse = line[3] == '1';
+    Serial.println(openDrainPulse ? F("Pulse: idle high-Z, low pulse") : F("Pulse: idle low, high pulse"));
   } else if (line.startsWith("pw ")) {
     pulseWidthUs = constrain(line.substring(3).toInt(), 1, 16000);
     Serial.print(F("Pulse width us: "));
